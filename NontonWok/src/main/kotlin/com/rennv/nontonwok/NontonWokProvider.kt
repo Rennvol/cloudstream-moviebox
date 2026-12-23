@@ -63,23 +63,24 @@ class NontonWokProvider : MainAPI() {
     private fun extractItems(big: String): List<JSONObject> {
         val out = mutableListOf<JSONObject>()
         val seen = mutableSetOf<String>()
-        // RSC payload embeds items arrays as JSON-ish; parse every `"items":[{...}]` block we can.
-        val marker = "\"items\":["
-        var i = 0
-        while (true) {
-            val start = big.indexOf(marker, i)
-            if (start < 0) break
-            val arrStart = start + marker.length - 1
-            val arrStr = extractJsonArray(big, arrStart) ?: run { i = arrStart + 1; continue }
-            runCatching { JSONArray(arrStr) }.getOrNull()?.objects()?.forEach { obj ->
-                val sid = obj.optString("subjectId")
-                if (sid.isNotBlank() && seen.add(sid)) out += obj
+        // home embeds `"items":[...]`; search embeds `"initialItems":[...]` (same item shape incl. cover). Parse both.
+        for (marker in listOf("\"items\":[", "\"initialItems\":[")) {
+            var i = 0
+            while (true) {
+                val start = big.indexOf(marker, i)
+                if (start < 0) break
+                val arrStart = start + marker.length - 1
+                val arrStr = extractJsonArray(big, arrStart) ?: run { i = arrStart + 1; continue }
+                runCatching { JSONArray(arrStr) }.getOrNull()?.objects()?.forEach { obj ->
+                    val sid = obj.optString("subjectId")
+                    if (sid.isNotBlank() && seen.add(sid)) out += obj
+                }
+                i = arrStart + arrStr.length
             }
-            i = arrStart + arrStr.length
         }
-        // fallback: single objects with subjectId+detailPath
+        // fallback: single objects with subjectId+detailPath (detailPath is not the last field, so anchor on nested cover end)
         if (out.isEmpty()) {
-            val objRe = Regex("""\{"subjectId":"?\d+"?.*?"detailPath":"[^"]+"\}""")
+            val objRe = Regex("""\{"subjectId":"?\d+"?.*?"detailPath":"[^"]+".*?"cover":\{"url":"[^"]+"\}\}""", RegexOption.DOT_MATCHES_ALL)
             objRe.findAll(big).forEach { m ->
                 runCatching { JSONObject(m.value) }.getOrNull()?.let { obj ->
                     val sid = obj.optString("subjectId")
